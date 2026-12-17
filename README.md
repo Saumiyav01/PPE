@@ -116,7 +116,7 @@ Footnote: `s_isolation` is the single-pass classifier's field and stays `None`. 
 
 ## Rules of the repo
 
-These are enforced by `CLAUDE.md`, `scripts/facts_check.py` and the gates:
+These are enforced by `scripts/facts_check.py` and the gates:
 
 - **FACT ledger.** Every claim about Hopter, QEMU or the board that code depends on lives in `docs/facts.md` with a source location, and code cites it as `FACT-xxx`. Unverified behaviour is never coded against.
 - **One QEMU launcher.** `host/ppe/qemu/launch.py` is the only place a QEMU command is built. It always passes `-icount shift=0,align=off,sleep=off` (`adr/ADR-003`).

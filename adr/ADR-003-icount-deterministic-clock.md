@@ -10,5 +10,5 @@ Status: accepted (pending user review)
 `build_cmdline` always passes `-icount shift=0,align=off,sleep=off`. No other `-icount` variant is allowed without a new ADR. `-rtc clock=vm` from the blueprint line is not added: nothing in P3 depends on it.
 
 ## Consequences
-- Virtual time is a pure function of instructions retired; QEMU times are icount only (no timing claims, CLAUDE.md).
+- Virtual time is a pure function of instructions retired; QEMU times are icount only (no timing claims, README "Rules of the repo").
 - V1 (boot + baseline) must still pass with the flags; re-run as part of P3.

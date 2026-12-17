@@ -1,7 +1,7 @@
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Hopter Panic-Point Enumeration — Software
-Blueprint & Claude Code Playbook
+Blueprint & AI Assistant Playbook
 ​Dec 1, 2026 · ​sam
 
 > **Revision 8 alignment (supersedes the sections it names; this block wins on conflict).**
@@ -35,7 +35,7 @@ How to read this blueprint
 The build is six modules in three languages: Rust for firmware, Python for host tooling, C
 for one QEMU plugin. Every module ends in an automated gate (V1–V5, V2′, V3′, R, V7, V8-lite, V9; see the rev 8 block above) that must pass on
 deterministic QEMU before the next module starts.
-Fixed now: repo layout, schemas, module boundaries, gate definitions, Claude Code
+Fixed now: repo layout, schemas, module boundaries, gate definitions, the AI assistant
 workflow. None of these depend on Hopter internals.
 Pilot-dependent ( [verify] ): anything touching Hopter's opt-out API, prologue
 pattern, unwinder entry, lock/task layout, priority inheritance, and whether mps2an386 boots it. These are stubbed behind interfaces and filled only after P0 records a
@@ -52,11 +52,11 @@ Repository layout
 One monorepo, ppe/ (panic-point enumeration), with Hopter vendored as a pinned git
 submodule so every result is traceable to one commit.
 ppe/
-├── CLAUDE.md
+├── project rules file
 
-# rules for Claude Code (Part 2.1)
+# rules for the AI assistant (Part 2.1)
 
-├── .claude/
+├── assistant config folder/
 │
 ├── settings.json
 
@@ -79,7 +79,7 @@ ppe/
 
 Page 1 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 file:line@commit
 │
@@ -240,7 +240,7 @@ builds
 
 Page 2 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 ├── results/
 
@@ -358,7 +358,7 @@ func: str; src: str | None
 
 Page 3 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 in_drop: bool
 
@@ -457,7 +457,7 @@ seed: int | None; wall_s: float; qemu_cmdline: str
 
 Page 4 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Storage: JSON Lines for small artifacts that humans diff (sites, facts), Parquet for points
 and runs. A manifest.json per campaign lists file hashes, ELF hashes and the frozen
@@ -499,7 +499,7 @@ sniffer; two GPIOs as job outputs (O1 publish toggle, C frame strobe).
 
 Page 5 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Boot self-check, run once and printed: read DWT_CTRL , check bit 25 (NOCYCCNT) is
 0, set DEMCR.TRCENA , enable CYCCNT . If NOCYCCNT is set, halt with a distinct GPIO
@@ -582,7 +582,7 @@ committed as specs/golden/<cfg>-<env>.frames .
 
 Page 6 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 O1_RING: Mutex<Ring<Record, 16>> . Update = write slots[w] (seq, payload[8],
 
@@ -678,7 +678,7 @@ capacity (X), and every call prologue (P).
 
 Page 7 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 B0: spawn S non-restartable.
 B1r: restartable with concurrent restart opted out. The API name is unknown until
@@ -719,7 +719,7 @@ panic! / assert! in workload source.
 
 Page 8 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 P — Hopter's prologue check in every function. Pattern is unknown until pilot Q4:
 the matcher is a plug-in ( scan/prologue_hopter.py ) generated from objdump of
@@ -753,12 +753,12 @@ Output: points.parquet and golden_run.json (UART frames with icount stamps,
 snapshots at each ppe_period_end ).
 Note on icount: QEMU exposes the instruction counter to the host in several ways
 depending on version. Pilot Q1 picks one and records the exact command; do not let
-Claude invent an HMP command name. A robust fallback is to count retired instructions in
+the AI assistant invent an HMP command name. A robust fallback is to count retired instructions in
 the memtrace plugin (Module 5) and expose the count over its own socket.
 
 Page 9 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Module 4 — Injection engines and V extractor
 Output: ppe inject that turns one Point plus config into one raw run (snapshots, read
@@ -796,7 +796,7 @@ falsifies the assertion for X.
 
 Page 10 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 probe-rs (or OpenOCD) sets a hardware breakpoint (FPB) at the site; host counts hits
 to k, halting and resuming each time. At hit k apply the same class action via register
@@ -846,7 +846,7 @@ blocked_bound_icount: 5_000_000
 
 Page 11 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Predicates evaluate in a restricted Python sandbox over decoded structs; helper
 functions live in oracle/helpers.py . Target contains no checking code.
@@ -904,7 +904,7 @@ output
 
 Page 12 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Field
 
@@ -987,7 +987,7 @@ T0a = 0 or cell rerun automatically
 
 Page 13 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Gate
 
@@ -1043,11 +1043,11 @@ the thesis exhibits from raw data.
 
 Page 14 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
-Part 2 — AI-assisted workflow with Claude
+Part 2 — AI-assisted workflow with an AI assistant
 Code
-2.1 CLAUDE.md and anti-hallucination guardrails
+2.1 Project rules file and anti-hallucination guardrails
 The core guardrail is a fact ledger: every claim about Hopter, QEMU or the board that code
 depends on must exist in docs/facts.md with a source location, and code cites it by ID. A
 CI check enforces the link, so an invented API cannot reach main .
@@ -1066,7 +1066,7 @@ objdump f10.elf @0x0800_1a3c | <sha> |
 
 Status is verified only with a file:line in the pinned commit, or a reproducible command
 and its output saved under docs/pilot/ .
-The CLAUDE.md file (repo root)
+The project rules file (repo root)
 # PPE — Panic-Point Enumeration for Hopter (thesis codebase)
 ## Ground truth, in order of authority
 1. Source of third_party/hopter at the pinned commit (FACT-000).
@@ -1087,7 +1087,7 @@ RCB panic loop, "when possible" conditions (proposal §5).
 
 Page 15 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 Rust `compile_error!("needs FACT-xxx")`, Python
 `raise NeedsFact("FACT-xxx")`. Never stub with a guessed value.
@@ -1118,8 +1118,8 @@ to measure it (objdump, gdb, QEMU log). Never guess.
 - Disassembly, gdb output and memory dumps go to
 scratch/ as files and are referenced by path.
 
-Enforcement around CLAUDE.md
-.claude/settings.json : allow make , pytest , cargo , arm-none-eabi-objdump ,
+Enforcement around project rules file
+Assistant settings file : allow make , pytest , cargo , arm-none-eabi-objdump ,
 gdb-multiarch , qemu-system-arm , git read commands; ask before git push , any
 rm -rf , and edits under prereg/ , specs/campaign/ , validation/expected/ .
 
@@ -1129,13 +1129,13 @@ Subagent hopter-source-auditor (read-only tools): given a claim, it searches
 third_party/hopter and returns quotes with file:line or “not found”. Use it before
 
 any new FACT is marked verified.
-Subagent reviewer (read-only): reviews each diff against CLAUDE.md hard rules
+Subagent reviewer (read-only): reviews each diff against project rules file hard rules
 and the module spec before commit. It has not seen the implementation conversation,
 so it is not grading its own work.
 
 Page 16 of 17
 
-Hopter Panic-Point Enumeration — Software Blueprint & Claude Code Playbook
+Hopter Panic-Point Enumeration — Software Blueprint & AI Assistant Playbook
 
 scripts/facts_check.py : every FACT-xxx in code exists; every one used in non-test
 

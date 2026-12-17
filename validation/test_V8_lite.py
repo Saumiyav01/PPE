@@ -2,7 +2,7 @@
 
 Pass: bug 1 is flagged at >= 1 point by S_read, and no negative control is flagged. The negative
 controls are the unseeded build at the same points and the seeded build with no fault (every
-seeded point's stop-matched control). A failing gate is reported, never loosened (CLAUDE.md).
+seeded point's stop-matched control). A failing gate is reported, never loosened (project rules).
 The dataset is pilot/V8_lite/points.jsonl, produced by
 `make v8-elfs && python -m ppe.campaign.v8lite --tool-version <git describe> --out scratch/v8lite`.
 """
