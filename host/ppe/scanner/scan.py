@@ -14,31 +14,17 @@ from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from capstone import CS_ARCH_ARM, CS_MODE_MCLASS, CS_MODE_THUMB, CS_OP_IMM, Cs
+from capstone import CS_OP_IMM
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 
+from ppe.platforms.armv7em import disassembler, require_arm_elf
+from ppe.platforms.hopter import get_runtime
+from ppe.platforms.profiles import get_profile
+from ppe.platforms.rv32i import scan_fixture
 from ppe.schemas.models import Site, SiteClass
 
-SVC_STACK = 255  # FACT-P01: prologue failure path is `svc 255`
-PROLOGUE_TRAILER = 4  # FACT-P01: two `.short` words follow the svc
 _HASH = re.compile(r"17h[0-9a-f]{16}E$")
-
-# Sink path -> class (FACT-SINKS). `expect_failed` is absent from B0 but valid libcore.
-_EXACT: dict[str, SiteClass] = {
-    "core::panicking::panic": "S1",
-    "core::panicking::panic_fmt": "S1",
-    "core::panicking::panic_explicit": "S1",
-    "core::panicking::panic_nounwind": "S1",
-    "core::panicking::panic_nounwind_fmt": "S1",
-    "core::panicking::panic_nounwind_nobacktrace": "S1",
-    "core::panicking::assert_failed": "S1",
-    "core::option::unwrap_failed": "S1",
-    "core::result::unwrap_failed": "S1",  # also reached by Result::expect (ADR-002)
-    "core::panicking::panic_bounds_check": "S3",
-    "core::option::expect_failed": "S4",
-}
-
 
 def _segments(mangled: str) -> list[str]:
     """Split a legacy `_ZN<len><seg>...17h<hash>E` name; other names are one segment."""
@@ -59,28 +45,29 @@ def _segments(mangled: str) -> list[str]:
     return segs
 
 
-def _sink_class(path: str) -> SiteClass | None:
-    if path in _EXACT:
-        return _EXACT[path]
-    if path.startswith("core::panicking::panic_const::panic_const_"):
-        return "S3"
-    if path.startswith("core::slice::index::slice_") and path.endswith("_fail"):
-        return "S3"
-    return None
-
-
-def _in_drop(segs: list[str]) -> bool:
-    return segs[-1].startswith("drop_in_place") or (
-        segs[-1] == "drop" and any("core..ops..drop..Drop" in s for s in segs)
-    )
-
-
 # public names for ppe.scanner.sinks / inventory (same demangling and drop-context rules)
 segments = _segments
-in_drop_context = _in_drop
+in_drop_context = get_runtime("hopter-v031").is_drop_context
 
 
-def scan_elf(elf_path: Path, tool_version: str) -> list[Site]:
+def scan_elf(
+    elf_path: Path,
+    tool_version: str,
+    profile_id: str = "qemu-armv7em-hopter-f10",
+) -> list[Site]:
+    """Scan an ELF using an explicitly selected target profile.
+
+    This initial adapter intentionally supports only ELF32 little-endian ARM Thumb-2
+    and the Hopter panic conventions. Other targets fail closed instead of being decoded
+    as Cortex-M by accident.
+    """
+    profile = get_profile(profile_id)
+    if profile.scanner == "rv32i-fixture-v1":
+        return scan_fixture(elf_path, tool_version)
+    if profile.scanner != "armv7em-hopter-v1":
+        raise ValueError(f"profile {profile_id!r} has no implemented panic-site scanner")
+    semantics = get_runtime(profile.runtime_adapter)
+    require_arm_elf(elf_path)
     data = elf_path.read_bytes()
     build_id = hashlib.sha256(data).hexdigest()
     with elf_path.open("rb") as f:
@@ -107,22 +94,20 @@ def scan_elf(elf_path: Path, tool_version: str) -> list[Site]:
     sink_names: dict[int, set[SiteClass]] = {}
     sink_alias: dict[int, list[str]] = {}
     for addr, name in funcs:
-        cls = _sink_class("::".join(_segments(name)))
+        cls = semantics.sink_class("::".join(_segments(name)))
         if cls is not None:
             sink_names.setdefault(addr, set()).add(cls)
             sink_alias.setdefault(addr, []).append("::".join(_segments(name)))
 
     func_addrs = [a for a, _ in funcs]
-    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
-    md.detail = True
+    md = disassembler()
     sites: list[Site] = []
 
     def add(cls: SiteClass, addr: int, target: str) -> None:
         caller = funcs[bisect_right(func_addrs, addr) - 1][1]
         segs = _segments(caller)
-        in_drop = _in_drop(segs)
-        if cls != "S2" and in_drop:
-            cls = "S4"
+        in_drop = semantics.is_drop_context(segs)
+        cls = semantics.effective_class(cls, in_drop)
         sites.append(
             Site(
                 build_id=build_id, tool_version=tool_version, site_id=f"{cls}:0x{addr:08x}",
@@ -145,9 +130,10 @@ def scan_elf(elf_path: Path, tool_version: str) -> list[Site]:
                 continue
             insn = insns[0]
             ops = insn.operands
-            if insn.mnemonic == "svc" and ops[0].type == CS_OP_IMM and ops[0].imm == SVC_STACK:
+            if (insn.mnemonic == "svc" and ops[0].type == CS_OP_IMM
+                    and ops[0].imm == semantics.stack_failure_svc):
                 add("S2", pc, "svc#255")
-                pc += insn.size + PROLOGUE_TRAILER
+                pc += insn.size + semantics.prologue_trailer_bytes
                 continue
             if insn.mnemonic in ("bl", "blx") and ops[0].type == CS_OP_IMM:
                 target = ops[0].imm & ~1

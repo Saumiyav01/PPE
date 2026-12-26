@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,11 +36,12 @@ class PlannedPoint:
     n: int  # golden instruction count at the k-th execution of the trigger (t0)
 
 
-def plan_points(golden: list[TraceRecord], sites: list[Site], ks: list[int]) -> list[PlannedPoint]:
+def plan_points(golden: list[TraceRecord], sites: list[Site], ks: list[int],
+                make_trigger: Callable[[Site], Trigger] = trigger_for) -> list[PlannedPoint]:
     """Points whose trigger the golden run executes at least k times; the rest are unreachable."""
     points: list[PlannedPoint] = []
     for site in sites:
-        trigger = trigger_for(site)
+        trigger = make_trigger(site)
         counts = hits(golden, trigger.pc)
         points += [PlannedPoint(trigger, k, counts[k - 1]) for k in ks if k <= len(counts)]
     return points

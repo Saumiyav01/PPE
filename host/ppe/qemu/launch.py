@@ -8,7 +8,9 @@ from typing import IO
 
 # ADR-001: target machine is netduinoplus2 (Hopter's own runner uses it; FACT-QEMUV lists it).
 MACHINE = "netduinoplus2"
-QEMU = "qemu-system-arm"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_QEMU62 = _PROJECT_ROOT / ".tools/qemu62/root/usr/bin/qemu-system-arm"
+QEMU = str(_PROJECT_ROOT / "toolchain/qemu62.sh") if _QEMU62.is_file() else "qemu-system-arm"
 
 
 @dataclass(frozen=True)

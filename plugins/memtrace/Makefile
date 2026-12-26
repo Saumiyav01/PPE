@@ -1,4 +1,12 @@
 CFLAGS ?= -O2
+PROJECT_ROOT := $(abspath ../..)
+LOCAL_SYSROOT := $(PROJECT_ROOT)/.tools/sysroot
+ifneq ($(wildcard $(LOCAL_SYSROOT)/usr/bin/pkgconf),)
+export PATH := $(LOCAL_SYSROOT)/usr/bin:$(PATH)
+export LD_LIBRARY_PATH := $(LOCAL_SYSROOT)/usr/lib/x86_64-linux-gnu$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
+export PKG_CONFIG_SYSROOT_DIR := $(LOCAL_SYSROOT)
+export PKG_CONFIG_PATH := $(LOCAL_SYSROOT)/usr/lib/x86_64-linux-gnu/pkgconfig
+endif
 GLIB_CFLAGS := $(shell pkg-config --cflags glib-2.0)
 
 memtrace.so: memtrace.c qemu-plugin.h qemu-plugin.h.checked

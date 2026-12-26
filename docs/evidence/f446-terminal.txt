@@ -1,0 +1,23 @@
+PPE hardware validation | NUCLEO-F446RE
+Selected, verbatim lines from OpenOCD and UART logs in build/f446/run-kn1qlw6k.
+These excerpts record the two direct S2 diversions. Full validation covers 12 cases.
+Snapshot words are dirty, staged, committed, and dirty detections.
+The UART injection counter tracks firmware-originated requests, so it is zero here.
+
+[B2c before setting dirty | scanner S2 site]
+ELF SHA-256 0240d53cf375cb93883aea7aa9816439ec9b0bd3064714320a416000c738c1b0
+** Verified OK **
+PPE SNAPSHOT 0x8001ea8 0x0 0x0 0x0 0x0
+PPE REDIRECT 0x800827c LR 0x08001977
+PPE F446 BOOT B2c inject=false
+PPE F446 RESULT pass=true starts=2 injections=0 drops=2 shared=1 completions=1
+PPE F446 DIRTY detections=0 pending=false
+
+[B2c before commit | scanner S2 site]
+ELF SHA-256 0240d53cf375cb93883aea7aa9816439ec9b0bd3064714320a416000c738c1b0
+** Verified OK **
+PPE SNAPSHOT 0x8001f0e 0x1 0x1 0x0 0x0
+PPE REDIRECT 0x800827c LR 0x080019bb
+PPE F446 BOOT B2c inject=false
+PPE F446 RESULT pass=true starts=2 injections=0 drops=2 shared=1 completions=1
+PPE F446 DIRTY detections=1 pending=false

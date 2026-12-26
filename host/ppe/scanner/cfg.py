@@ -19,11 +19,8 @@ from pathlib import Path
 from typing import Literal
 
 from capstone import (
-    CS_ARCH_ARM,
     CS_GRP_CALL,
     CS_GRP_JUMP,
-    CS_MODE_MCLASS,
-    CS_MODE_THUMB,
     CS_OP_IMM,
     CS_OP_REG,
     Cs,
@@ -32,12 +29,15 @@ from capstone import (
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 
+from ppe.platforms.armv7em import disassembler, require_arm_elf
+from ppe.platforms.hopter import get_runtime
+from ppe.platforms.profiles import get_profile
+
 Kind = Literal["plain", "call", "call_ind", "jump", "jump_cond", "jump_ind", "ret", "it", "svc",
                "trap", "tbl"]
 CC_AL = 15  # capstone ARM_CC_AL: not predicated
 EdgeKind = Literal["fall", "uncond", "taken", "not-taken", "case"]
-SVC_PROLOGUES = (254, 255)  # FACT-P01 (255), FACT-SVC254 (254)
-PROLOGUE_TRAILER = 4  # FACT-P01: two `.short` words follow the prologue svc
+SVC_PROLOGUES = get_runtime("hopter-v031").prologue_svc_numbers
 _IT_LETTERS = "te"
 
 
@@ -155,8 +155,16 @@ def _classify(md: Cs, code: bytes, addr: int, in_it: tuple[int, bool] | None,
     return Insn(addr, int(i.size), m, i.op_str, kind, target, it_addr, runs, table)
 
 
-def load_binary(elf_path: Path) -> Binary:
+def load_binary(
+    elf_path: Path,
+    profile_id: str = "qemu-armv7em-hopter-f10",
+) -> Binary:
     """Decode every `$t` range of `.text`; the table bytes after `tbb`/`tbh` come from `$d`."""
+    profile = get_profile(profile_id)
+    if profile.scanner != "armv7em-hopter-v1":
+        raise ValueError(f"profile {profile_id!r} has no implemented CFG decoder")
+    semantics = get_runtime(profile.runtime_adapter)
+    require_arm_elf(elf_path)
     with elf_path.open("rb") as f:
         elf = ELFFile(f)
         text = elf.get_section_by_name(".text")
@@ -186,8 +194,7 @@ def load_binary(elf_path: Path) -> Binary:
             ranges.append((start, stop))
         else:
             data[start] = code[start - base:stop - base]
-    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
-    md.detail = True
+    md = disassembler()
     insns: dict[int, Insn] = {}
     for lo, hi in ranges:
         pc = lo
@@ -205,7 +212,11 @@ def load_binary(elf_path: Path) -> Binary:
             if insn.kind == "it":
                 left, slot, it_at = _it_slots(insn.mnemonic), 0, pc
                 pattern = "t" + insn.mnemonic[2:]
-            pc += insn.size + (PROLOGUE_TRAILER if insn.kind == "svc" and insn.target in SVC_PROLOGUES else 0)
+            pc += insn.size + (
+                semantics.prologue_trailer_bytes
+                if insn.kind == "svc" and insn.target in semantics.prologue_svc_numbers
+                else 0
+            )
     return Binary(elf_path, tuple(sorted(funcs, key=lambda f: f.lo)), insns, tuple(ranges))
 
 

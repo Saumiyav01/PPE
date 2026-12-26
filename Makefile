@@ -1,8 +1,27 @@
 PY ?= python3
+# Prefer the project-local Rust installation. This also works when make is launched
+# by pytest or another process that did not source toolchain/env.sh.
+LOCAL_TOOLCHAIN_BIN := $(CURDIR)/.tools/cargo/bin
+PATH := $(LOCAL_TOOLCHAIN_BIN):$(PATH)
+export PATH
+export CARGO_HOME := $(CURDIR)/.tools/cargo
+export RUSTUP_HOME := $(CURDIR)/.tools/rustup
 # Revision 8 gates: V1-V5, V3' (V3p, calibration), V2' (V2p, injection equivalence), R, V6, V7 (abstraction), V8-lite, V9 (campaign mechanics)
 GATES := V1 V2 V2p V3 V3p V4 V5 V6 V7 V8 V9 R
 
 .PHONY: facts-check test lint elfs calib-elfs bench-elfs equiv-elf f10m-elfs v8-elfs gate-V8-lite $(addprefix gate-,$(GATES))
+
+.PHONY: f446-elfs
+f446-elfs:
+	@for config in B0 B1r B1c B2c; do \
+		for scenario in baseline panic; do \
+			features=f446-smoke,$$config; \
+			if [ "$$scenario" = panic ]; then features=$$features,f446-panic; fi; \
+			(cd firmware && cargo build --locked --release --features $$features --bin f446-smoke) || exit 1; \
+			install -D firmware/target/thumbv7em-none-eabihf/release/f446-smoke \
+				build/f446/$$config-$$scenario.elf || exit 1; \
+		done; \
+	done
 
 facts-check:
 	$(PY) scripts/facts_check.py
@@ -25,7 +44,7 @@ elfs:
 	@for c in B0 B1r B1c B2c; do for h in "" hog; do for d in "" deep; do \
 		feats=qemu,$$c$${h:+,$$h}$${d:+,$$d}; \
 		dir=build/thumbv7em-none-eabihf/$$c$${h:+-$$h}$${d:+-$$d}; \
-		(cd firmware && cargo build --release --features $$feats) || exit 1; \
+		(cd firmware && cargo build --locked --release --features $$feats) || exit 1; \
 		mkdir -p $$dir; \
 		cp firmware/target/thumbv7em-none-eabihf/release/f10 $$dir/f10.elf || exit 1; \
 	done; done; done
@@ -36,7 +55,7 @@ calib-elfs:
 	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
 		echo "calib-elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
 	@for c in B0 B1r B1c; do \
-		(cd firmware && cargo build --release --features qemu,$$c,calib --bin calib) || exit 1; \
+		(cd firmware && cargo build --locked --release --features qemu,$$c,calib --bin calib) || exit 1; \
 		mkdir -p build/thumbv7em-none-eabihf/calib-$$c; \
 		cp firmware/target/thumbv7em-none-eabihf/release/calib build/thumbv7em-none-eabihf/calib-$$c/calib.elf || exit 1; \
 	done
@@ -50,7 +69,7 @@ f10m-elfs:
 	@for c in B0 B1r B1c; do for h in "" hog; do for d in "" deep; do \
 		feats=qemu,f10m,$$c$${h:+,$$h}$${d:+,$$d}; \
 		dir=build/thumbv7em-none-eabihf/f10m-$$c$${h:+-$$h}$${d:+-$$d}; \
-		(cd firmware && cargo build --release --features $$feats --bin f10m) || exit 1; \
+		(cd firmware && cargo build --locked --release --features $$feats --bin f10m) || exit 1; \
 		mkdir -p $$dir; \
 		cp firmware/target/thumbv7em-none-eabihf/release/f10m $$dir/f10m.elf || exit 1; \
 	done; done; done
@@ -62,7 +81,7 @@ v8-elfs:
 		echo "v8-elfs: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
 	@for c in B1c B1r; do \
 		dir=build/thumbv7em-none-eabihf/f10m-$$c-seeded1; \
-		(cd firmware && cargo build --release --features qemu,f10m,seeded-bug-1,$$c --bin f10m) || exit 1; \
+		(cd firmware && cargo build --locked --release --features qemu,f10m,seeded-bug-1,$$c --bin f10m) || exit 1; \
 		mkdir -p $$dir; \
 		cp firmware/target/thumbv7em-none-eabihf/release/f10m $$dir/f10m.elf || exit 1; \
 	done
@@ -72,7 +91,7 @@ v8-elfs:
 equiv-elf:
 	@command -v rustup >/dev/null && rustup toolchain list | grep -q '^segstk-rust' || { \
 		echo "equiv-elf: patched toolchain 'segstk-rust' not installed (needs FACT-TCHAIN)"; exit 1; }
-	(cd firmware && cargo build --release --features qemu,B0,equiv --bin equiv)
+	(cd firmware && cargo build --locked --release --features qemu,B0,equiv --bin equiv)
 	mkdir -p build/thumbv7em-none-eabihf/equiv
 	cp firmware/target/thumbv7em-none-eabihf/release/equiv build/thumbv7em-none-eabihf/equiv/equiv.elf
 
@@ -87,7 +106,7 @@ bench-elfs:
 		name=$${spec%%:*}; rest=$${spec#*:}; opt=$${rest%%:*}; lto=$${rest#*:}; \
 		tgt=$$(pwd)/build/bench-target/$$name; \
 		(cd firmware/bench && CARGO_TARGET_DIR=$$tgt CARGO_PROFILE_RELEASE_OPT_LEVEL=$$opt \
-			CARGO_PROFILE_RELEASE_LTO=$$lto cargo rustc --release -- --emit=asm,link) || exit 1; \
+			CARGO_PROFILE_RELEASE_LTO=$$lto cargo rustc --locked --release -- --emit=asm,link) || exit 1; \
 		mkdir -p build/bench/$$name; \
 		cp $$tgt/thumbv7em-none-eabihf/release/bench build/bench/$$name/bench.elf || exit 1; \
 		cp $$(ls -t $$tgt/thumbv7em-none-eabihf/release/deps/bench-*.s | head -1) build/bench/$$name/bench.s || exit 1; \

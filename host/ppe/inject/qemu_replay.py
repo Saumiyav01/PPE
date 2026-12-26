@@ -15,6 +15,12 @@ from elftools.elf.elffile import ELFFile
 from ppe.inject.layout import FinalState, Snapshot, take_final, take_snapshot, write_final
 from ppe.inject.qmp import Qmp
 from ppe.inject.rsp import LR, PC, Gdb, Stop
+from ppe.platforms.armv7em import (
+    SEMIHOST_EXIT_PATTERN,
+    THUMB_BL_BYTES,
+)
+from ppe.platforms.armv7em import trigger as thumb2_trigger
+from ppe.platforms.profiles import get_profile
 from ppe.qemu import launch
 from ppe.qemu.memtrace import (
     EventKind,
@@ -27,11 +33,8 @@ from ppe.qemu.memtrace import (
 )
 from ppe.schemas.models import Site
 
-BL_SIZE = 4  # Thumb-2 BL/BLX immediate; the scanner only emits those (FACT-SINKS)
-BGE_SIZE = 2  # FACT-P01: prologue ends `bge.n .+8; svc 255`
-# FACT-EXIT: the F10 exit path is the only `bkpt 0xab` followed by `b .` (0xbeab, 0xe7fe)
-EXIT_PATTERN = bytes([0xAB, 0xBE, 0xFE, 0xE7])
-BGE_TARGET = 8  # FACT-P01: the taken branch lands 8 bytes after the `bge.n` (past svc + 2 shorts)
+# Compatibility alias for existing callers; architecture constants live in the adapter.
+BL_SIZE = THUMB_BL_BYTES
 
 
 class Observer(Protocol):
@@ -72,8 +75,13 @@ class RawRun:
     wall_s: float
 
 
-def trigger_pc(cls: str, addr: int) -> int:
-    return addr - BGE_SIZE if cls == "S2" else addr
+def trigger_pc(
+    cls: str, addr: int, profile_id: str = "qemu-armv7em-hopter-f10"
+) -> int:
+    profile = get_profile(profile_id)
+    if profile.architecture != "armv7em-thumb2":
+        raise ValueError(f"profile {profile_id!r} has no Thumb-2 trigger adapter")
+    return thumb2_trigger(cls, addr).pc
 
 
 def exit_breakpoint(elf: Path) -> int:
@@ -84,20 +92,24 @@ def exit_breakpoint(elf: Path) -> int:
             raise ValueError(f"{elf}: no .text")
         code: bytes = text.data()
         base: int = text["sh_addr"]
-    at = code.find(EXIT_PATTERN)
-    if at < 0 or code.find(EXIT_PATTERN, at + 1) >= 0 or at % 2:
+    at = code.find(SEMIHOST_EXIT_PATTERN)
+    if at < 0 or code.find(SEMIHOST_EXIT_PATTERN, at + 1) >= 0 or at % 2:
         raise ValueError(f"{elf}: expected exactly one aligned exit bkpt")
     return base + at
 
 
-def trigger_for(site: Site) -> Trigger:
+def trigger_for(
+    site: Site, profile_id: str = "qemu-armv7em-hopter-f10"
+) -> Trigger:
     """S2: stop on the prologue's `bge.n` (executed on every call; the `svc` only on overflow)
-    and keep LR, so the panic appears in the caller (FACT-P01). Others: stop on the `bl` to the
-    panic helper and set LR as that `bl` would; a `bl` to a panic helper does not return, so only k=1 exists."""
-    if site.cls == "S2":
-        pc = trigger_pc(site.cls, site.addr)
-        return Trigger(site, pc, None, pc + BGE_TARGET)
-    return Trigger(site, site.addr, (site.addr + BL_SIZE) | 1, None)
+    and keep LR, so the panic appears in the caller (FACT-P01). Other classes stop on a direct
+    panic-helper call and set LR as that call would. It does not return; only k=1 is valid.
+    """
+    profile = get_profile(profile_id)
+    if profile.injector != "qemu-gdb-rsp-v1":
+        raise ValueError(f"profile {profile_id!r} has no implemented injection backend")
+    decoded = thumb2_trigger(site.cls, site.addr)
+    return Trigger(site, decoded.pc, decoded.return_address, decoded.resume_address)
 
 
 def golden_run(elf: Path, so: Path, pcs: list[int], workdir: Path,

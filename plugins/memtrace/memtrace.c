@@ -54,7 +54,7 @@ enum ev_kind {
 
 _Static_assert(sizeof(void *) == 8, "svc udata packing needs a 64-bit host");
 
-static const char MAGIC[8] = "PPEMTR01";
+static const char MAGIC[8] = {'P', 'P', 'E', 'M', 'T', 'R', '0', '1'};
 
 static FILE *out;
 static uint64_t insn_count;

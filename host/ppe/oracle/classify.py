@@ -48,6 +48,15 @@ def classify(record: RunRecord, trace: list[TraceRecord], golden: list[TraceReco
              final: FinalState, owner_addr: int) -> Outcome:
     point, prev = record.point, record.outcome
     t0 = point.n
+    if not trace or not golden:
+        return Outcome(
+            build_id=record.build_id, tool_version=record.tool_version,
+            s_state=None, s_read=None, s_isolation=None,
+            l_others=None, l_replacement=None, max_blocked_icount=None,
+            d_out=None, missed_deadlines=None, recovered=None, terminal=prev.terminal,
+            detected=None, t={"t0": t0, "t1": None, "t2": None, "t3": None, "t4": None},
+            label="insufficient trace evidence",
+        )
     t1 = _first(trace, EventKind.UNWIND_ENTRY, 0)
     t2 = None if t1 is None else _first(trace, EventKind.SVC, t1, SVC_PREPARE)
     t3 = None if t2 is None else _first(trace, EventKind.SVC, t2, SVC_LAND)

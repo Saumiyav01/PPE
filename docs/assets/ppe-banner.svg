@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="250" viewBox="0 0 960 250" role="img" aria-labelledby="title desc">
+  <title id="title">PPE embedded panic recovery research</title>
+  <desc id="desc">A firmware checkpoint branches into a QEMU trace path and an STM32 hardware path. The project uses Rust, Hopter, Python, QEMU, and SWD.</desc>
+  <rect x="1" y="1" width="958" height="248" rx="22" fill="#FFFFFF" stroke="#E8ECE9" stroke-width="2"/>
+  <g font-family="system-ui, sans-serif" fill="#20262D">
+    <text x="40" y="53" font-size="16" font-weight="650" letter-spacing="2">EMBEDDED SYSTEMS RESEARCH</text>
+    <text x="40" y="108" font-size="43" font-weight="750">Panic-Point Enumeration</text>
+    <text x="40" y="144" font-size="21" fill="#525E65">Fault injection and recovery evidence for Hopter</text>
+    <g font-size="15" font-weight="650" text-anchor="middle">
+      <rect x="40" y="178" width="100" height="33" rx="8" fill="#DDF3E5"/>
+      <text x="90" y="200">Rust</text>
+      <rect x="150" y="178" width="100" height="33" rx="8" fill="#DDF3E5"/>
+      <text x="200" y="200">Hopter</text>
+      <rect x="260" y="178" width="100" height="33" rx="8" fill="#F9E4EB"/>
+      <text x="310" y="200">Python</text>
+      <rect x="370" y="178" width="100" height="33" rx="8" fill="#DDF3E5"/>
+      <text x="420" y="200">QEMU</text>
+      <rect x="480" y="178" width="132" height="33" rx="8" fill="#F9E4EB"/>
+      <text x="546" y="200">STM32 / SWD</text>
+    </g>
+    <g font-size="17" font-weight="650" text-anchor="middle">
+      <path d="M754 76v39m-58 31v-31h122v31" fill="none" stroke="#727C83" stroke-width="2"/>
+      <rect x="680" y="37" width="148" height="40" rx="8" fill="#FFFFFF" stroke="#727C83"/>
+      <text x="754" y="63">Firmware ELF</text>
+      <circle cx="754" cy="115" r="6" fill="#20262D"/>
+      <rect x="643" y="146" width="106" height="40" rx="8" fill="#DDF3E5" stroke="#91CDA8"/>
+      <text x="696" y="172">QEMU</text>
+      <rect x="765" y="146" width="106" height="40" rx="8" fill="#F9E4EB" stroke="#E9AFC2"/>
+      <text x="818" y="172">F446RE</text>
+      <text x="696" y="208" font-size="13" fill="#525E65">Campaign</text>
+      <text x="818" y="208" font-size="13" fill="#525E65">Board tests</text>
+    </g>
+  </g>
+</svg>

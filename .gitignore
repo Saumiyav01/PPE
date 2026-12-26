@@ -13,6 +13,7 @@ build/
 *.parquet
 toolchain/dl/
 toolchain/root/
+.tools/
 
 toolchain/dl/
 toolchain/root/

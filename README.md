@@ -1,20 +1,39 @@
 # PPE: Panic-Point Enumeration for Hopter
 
-Thesis codebase. PPE answers one question about [Hopter](https://github.com/hopter-project/hopter), a Rust embedded OS that recovers a panicked task by unwinding it and restarting it:
+![PPE embedded recovery research. Rust and Hopter firmware tested through QEMU campaigns and STM32F446RE hardware checks.](docs/assets/ppe-banner.svg)
 
-> If a task panics at *any* panic-capable point of a workload, does recovery leave the system safe, live and consistent?
+**[Overview](#overview)** · **[Architecture](#architecture)** · **[Quick start](#quick-start)** · **[Hardware](#hardware)** · **[Validation](#validation)** · **[E1 research record](#e1-research-record)** · **[Roadmap](#roadmap)**
 
-The method is exhaustive: find every point in the compiled firmware where a panic can occur, replay the run under QEMU, force a panic at each point, and judge the outcome with an oracle that reads only RAM, memory traces and the instruction count.
+## Overview
 
-The research design is in `docs/proposal.md`. The engineering design is in `docs/blueprint.md`. This README covers how to build, run and extend what exists.
+PPE is a research test harness for panic recovery in [Hopter](https://github.com/hopter-project/hopter), an embedded operating system written in Rust. It asks what happens to shared state and other tasks when a worker panics and Hopter unwinds it or restarts it. A few hand-picked fault sites can miss failures tied to a specific instruction or execution occurrence. PPE enumerates sites within its supported instruction classes, replays selected occurrences under QEMU, and records the evidence needed to judge each outcome.
 
-## How it works
+| Execution path | What it covers | Status |
+|---|---|---|
+| QEMU / Cortex-M4 | ELF scanning, occurrence replay, injected execution, trace-based oracle, resumable datasets | Implemented and validated in the documented gates |
+| NUCLEO-F446RE | Flash verification, unwind, mutex release, restart, and B2c recovery at two SWD checkpoints and their scanner-selected S2 sites | 12 hardware cases passed in two runs |
+| RV32I | Static ELF scanning against a linked panic fixture | Scanner-only validation |
 
+See the [research proposal](docs/proposal.md), [engineering blueprint](docs/blueprint.md), and [validation report](docs/portability_foundation_report.md) for scope, algorithms, and evidence.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Q["F10 / F10m ELF"] --> S["PPE static scanner"]
+    H["F446 smoke ELF"] --> S
+    S --> G["QEMU golden run"]
+    G --> I["GDB-RSP injector"]
+    I --> O["Trace and RAM oracle"]
+    O --> P["Parquet runs and manifest"]
+    S --> B["Selected S2 sites"]
+    H --> F["OpenOCD flash and verify"]
+    B --> F
+    F --> C["F446 SWD snapshots and UART"]
+    C --> L["Hardware evidence logs"]
 ```
-firmware (Rust, Hopter)  ->  scanner  ->  golden run  ->  injector  ->  oracle  ->  campaign dataset
- 4 configs x hog x depth     sites       icount per      QEMU + GDB      4 predicates   Parquet + manifest
-                                         (site, k)       force a panic   + derived label
-```
+
+### Working principle
 
 1. **Firmware** (`firmware/`): the F10 workload. Three tasks (HIGH, MED, LOW) share one Hopter `Mutex`. The config feature picks the spawn mode and the environment features add load.
 2. **Scanner** (`host/ppe/scanner`): disassembles the ELF and finds panic sites from the `.text` section. It reports sites per class (S1 to S4, see `adr/ADR-002`).
@@ -32,7 +51,7 @@ Exactly one config feature per build:
 | `B0` | tasks are not restartable |
 | `B1r` | restartable, concurrent restart opted out (`spawn_restartable_no_concur`) |
 | `B1c` | restartable, default concurrent restart (`spawn_restartable`) |
-| `B2c` | same spawn mode as `B1c`; the dirty-flag wrapper from the blueprint is **not implemented yet** |
+| `B2c` | concurrent restart with dirty-state detection and staged commit in the F446 fixture. The legacy F10 variant uses the B1c spawn mode and does not exercise that transaction. |
 
 Two independent environment features:
 
@@ -41,34 +60,78 @@ Two independent environment features:
 | `hog` | adds a CPU-bound task at priority 7 (between MED and LOW) that never touches the mutex. It spins a fixed burst per period, then sleeps, so the run still terminates |
 | `deep` | runs the locked increment six `#[inline(never)]` frames below `body`, with the guard held across all six frames |
 
-With neither feature on, the four baseline ELFs are byte-identical to their verified builds. All environment code is feature-gated and appended below the baseline code. Do not insert lines above it: the ELFs embed panic source line numbers.
+The four builds with both features off are the reference configurations. Historical ELF hashes
+are in `pilot/f10_baseline.sha256`. The current local B0 build repeats byte for byte in independent
+build directories, but differs from its historical ELF. See the portability report for evidence.
+Keep source line changes in mind when modifying the baseline code because the ELFs embed panic locations.
 
 `make elfs` builds all 16 variants into `build/thumbv7em-none-eabihf/<config>[-hog][-deep]/f10.elf`.
 
-## Requirements
-
-- Linux with `qemu-system-arm` 6.2.0 and `glib-2.0` development files (for the plugin)
-- The patched Rust toolchain installed as `segstk-rust` (`toolchain/install.sh`, pinned by hash in `toolchain/hopter-rustc.lock`)
-- `third_party/hopter` checked out at the pinned commit (`docs/facts.md`, FACT-000)
-- [`uv`](https://docs.astral.sh/uv/) and Python 3.12 or newer
-
 ## Quick start
 
-```sh
-git submodule update --init          # Hopter at the pinned commit
-make elfs                            # 16 firmware variants
-make -C plugins/memtrace             # QEMU memtrace plugin (memtrace.so)
-make facts-check                     # every FACT cited in code exists and is verified
-uv run --project host pytest host/tests/        # unit tests
-make gate-V5                         # a validation gate (V1..V5 and V9 exist)
+### First-time setup
+
+Use Linux, GNU Make, Git, Bash, and [uv](https://docs.astral.sh/uv/) with Python 3.12 or newer. The commands below run from the repository root. The project-local bootstraps were exercised on amd64 Ubuntu. The OpenOCD package bootstrap uses Ubuntu Resolute package names.
+
+```bash
+git submodule update --init -- third_party/hopter
+bash toolchain/bootstrap-rustup.sh
+bash toolchain/install.sh
+source toolchain/env.sh
+export UV_PROJECT_ENVIRONMENT="$PWD/.tools/venv"
+uv sync --project host --locked
 ```
+
+The firmware uses the patched `segstk-rust` toolchain pinned in [the toolchain lock](toolchain/hopter-rustc.lock). Rust, Python, and the board debugger artifacts can stay inside the checkout. For hardware testing, install the local OpenOCD runtime with `bash toolchain/bootstrap-openocd.sh`.
+
+### QEMU quick start
+
+```bash
+bash toolchain/bootstrap-qemu62.sh
+make elfs
+make -C plugins/memtrace
+make facts-check
+.tools/venv/bin/python -m pytest host/tests -q
+.tools/venv/bin/python -m pytest validation/test_V1_boot.py -q
+```
+
+The memtrace build requires a C toolchain, `pkg-config`, and GLib 2 development headers. It uses the checkout's `.tools/sysroot` when configured, or the host development tools. The QEMU bootstrap installs an APT-verified QEMU 6.2 runtime under `.tools/qemu62`.
+
+## Hardware
+
+The board suite uses a **NUCLEO-F446RE** and a USB data cable connected to the onboard ST-LINK. The firmware uses the STM32F446RE Cortex-M4, 512 KiB flash and 128 KiB SRAM. The onboard debugger provides both SWD and the virtual serial port. The suite uses the stock board routing, with no external wiring or peripherals. The terminal capture uses `lsusb` from `usbutils`. [ST board manual](https://www.st.com/resource/en/user_manual/um1724-stm32-nucleo64-boards-mb1136-stmicroelectronics.pdf) · [MCU datasheet](https://www.st.com/resource/en/datasheet/stm32f446re.pdf)
+
+| Signal | Controller pin | Connected component | Purpose |
+|---|---|---|---|
+| SWDIO | PA13 | Onboard ST-LINK | Debug data and programming |
+| SWCLK | PA14 | Onboard ST-LINK | SWD clock |
+| USART2 TX | PA2, AF7 | ST-LINK virtual COM port | Firmware result frames at 115200 baud, 8N1 |
+
+### Run the board suite and capture a screenshot
+
+The runner replaces the connected target's firmware and leaves the B2c baseline image in flash. Use a dedicated test board or back up its firmware first. It requires access to both the ST-LINK USB device and the serial port. If the board appears under a different serial path, replace `/dev/ttyACM0`. CubeMX and CubeIDE are optional for this workflow.
+
+```bash
+make f446-elfs && bash -o pipefail -c '
+  printf "\n=== PPE hardware validation | NUCLEO-F446RE ===\n"
+  lsusb | grep -i "ST-LINK" || exit 1
+  .tools/venv/bin/python scripts/test_f446.py --port /dev/ttyACM0 2>&1 |
+    tee build/f446/terminal.log
+'
+```
+
+Capture the lines from the header through the final `B2c-ppe_before_commit-s2` result. A successful run prints 12 `pass=true` result lines. The runner prints the evidence directory containing per-case OpenOCD logs, ELF hashes, SWD snapshots, and raw UART output. Save your screenshot as `docs/evidence/f446-terminal.png` if you want to attach it to the README. The checked-in [terminal evidence excerpt](docs/evidence/f446-terminal.txt) gives reviewers a searchable alternative.
+
+### B2c transaction checks
+
+The worker takes the mutex, marks the candidate dirty, stages its update, and publishes the staged value on commit. An unwind releases the mutex and leaves the dirty flag set for the next worker. The replacement worker rejects the staged candidate, restarts from the committed value, and records the detection. OpenOCD reads RAM before the injected panic. UART provides the independent completion, destructor, and final-state counts.
 
 ## Running a campaign
 
 A campaign is described by a JSON spec. `specs/campaign/matrix_16.json` is the full 16-cell matrix:
 
 ```sh
-uv run --project host python -m ppe.campaign \
+.tools/venv/bin/python -m ppe.campaign \
     --spec specs/campaign/matrix_16.json --root data --workers 7
 ```
 
@@ -124,13 +187,46 @@ These are enforced by `scripts/facts_check.py` and the gates:
 - **Frozen inputs stay frozen.** `specs/campaign/*` and `prereg/` are not edited after the freeze tag, and validation expectations are never loosened to pass a test.
 - **Strict typing.** `mypy --strict` with no `# type: ignore`.
 
-## Quality gates
+## Validation
 
-```sh
-python3 scripts/facts_check.py
-uv run --project host ruff check host/ppe
-uv run --project host mypy --config-file host/pyproject.toml --strict host/ppe
-uv run --project host pytest host/tests/ validation/test_V9_campaign.py validation/test_V7_abstraction.py validation/test_V8_lite.py
+### Hardware case results
+
+All 12 cases passed in two runs with byte-identical paired UART logs. OpenOCD verified each programmed image. The B2c rows also checked that no dirty transaction remained. An em dash means the case does not use a dirty-state detector. [Captured terminal evidence](docs/evidence/f446-terminal.txt) · [Hardware run report](docs/portability_foundation_report.md#stm32f446re-hardware-validation)
+
+| Verified case | Starts | Drops | Shared or committed value | Completions | Dirty detections |
+|---|---:|---:|---:|---:|---:|
+| B0 baseline | 1 | 1 | 1 | 1 | — |
+| B0 firmware panic | 1 | 1 | 1 | 0 | — |
+| B1r baseline | 1 | 1 | 1 | 1 | — |
+| B1r firmware panic | 2 | 2 | 2 | 1 | — |
+| B1c baseline | 1 | 1 | 1 | 1 | — |
+| B1c firmware panic | 2 | 2 | 2 | 1 | — |
+| B2c baseline | 1 | 1 | 1 | 1 | 0 |
+| B2c firmware panic before commit | 2 | 2 | 1 | 1 | 1 |
+| B2c SWD request before setting dirty | 2 | 2 | 1 | 1 | 0 |
+| B2c SWD request before commit | 2 | 2 | 1 | 1 | 1 |
+| B2c direct S2 diversion before setting dirty | 2 | 2 | 1 | 1 | 0 |
+| B2c direct S2 diversion before commit | 2 | 2 | 1 | 1 | 1 |
+
+The direct S2 pair isolates the transaction boundary. SWD read `dirty=0, staged=0, committed=0` before setting dirty and `dirty=1, staged=1, committed=0` before commit. Both injected runs reached a clean, single commit after restart. The firmware request counter stays at zero during direct PC diversion because the fault enters the unwinder without executing the firmware request branch.
+
+### Software checks and research gates
+
+| Test run | Recorded result | Scope |
+|---|---|---|
+| Host tests, RV32 fixture, E1 record checks | 64 passed | Unit and artifact checks |
+| QEMU V1–V5 main F10 suites | 25 passed | Boot, scanner, memtrace, injection, oracle |
+| QEMU V9 | 11 passed | Campaign mechanics |
+| Gate R | 27 passed, 1 failed | Historical B0 byte-identity assertion remains open |
+| Ruff, strict mypy, FACT ledger | Passed | Source checks |
+
+These are recorded runs with their documented scope. See the [validation report](docs/portability_foundation_report.md) for the matching command evidence and exceptions.
+
+```bash
+make facts-check
+.tools/venv/bin/ruff check host scripts
+.tools/venv/bin/mypy --config-file host/pyproject.toml --strict host scripts/test_f446.py
+.tools/venv/bin/python -m pytest +  host/tests validation/test_portability_elf.py validation/test_E1_record.py -q
 ```
 
 | Gate | Checks |
@@ -144,7 +240,7 @@ uv run --project host pytest host/tests/ validation/test_V9_campaign.py validati
 | V8-lite | seeded bug 1 positive control (`pilot/V8_lite.md`): PASS |
 | V9 | campaign mechanics: resume idempotency, unique keys, no missing derivable fields, schema validation, core pinning |
 
-Gate numbering follows proposal revision 8: V1–V5, V2′, V3′, R, V6, V7, V8-lite, V9. The campaign-mechanics gate that used to be called V7 is now **V9**. Gates R, V2′ and V3′ are implemented and pass:
+Gate numbering follows proposal revision 8, with campaign mechanics now labeled V9. The recorded research exhibits include:
 
 - **R** (`pilot/R_scanner_benchmark.md`): scanner recall and precision 1.000 in all 16 setting-and-class rows (the claim is scoped to `firmware/bench/` and this toolchain).
 - **V2′** (`pilot/V2p_equivalence.md`): every injected/natural pair passed, 0 failures in P 32, Pd 52, X 32 and E 52 pairs (95% upper bounds 8.9%, 5.6%, 8.9%, 5.6%).
@@ -154,7 +250,7 @@ V3′ executed 5 of the 1,000 required golden runs per config. The other 995 are
 
 f10m oracle coverage: V5 itself runs on f10 builds only and was not re-run on f10m. The f10m builds are covered by `validation/test_V1_f10m.py` (boot determinism, site inventory, f10 baseline bytes), the two-pass oracle gates above, `validation/test_V8_lite.py` (`S_read` fires on the seeded f10m build and not on the unseeded one) and `validation/test_E1_record.py` (the committed E1 record is self-consistent). V6 (QEMU against hardware) is outside paper 1.
 
-## E1 record campaign
+## E1 research record
 
 Status: **complete**. Frozen by the annotated tag `prereg-E1-v1`. The frozen spec is `docs/preregistration_E1.md` plus the E1 plan and runner in `host/ppe/campaign/` (`e1run.py` refuses to start if they differ from the tag). `specs/campaign/matrix_16.json` is the earlier f10 spec; it is present at the tag but E1 does not read it. Protocol: `adr/ADR-004`, `ADR-005`, `ADR-006`.
 
@@ -167,10 +263,11 @@ Status: **complete**. Frozen by the annotated tag `prereg-E1-v1`. The frozen spe
 - Known limits: V5 is validated on f10 only (f10m is gated by `test_V1_f10m.py`, V3′, V8-lite and `test_E1_record.py`), and Pass-2 stops shift the cross-task interleaving (`FACT-TICKSTOP`, `adr/ADR-006`), which the report counts per cell.
 - Re-run: `host/.venv/bin/python -m ppe.campaign.e1run` (about 5.3 h on 12 cores; refuses to start if frozen paths differ from the tag).
 
-## Layout
+## Software layout
 
 ```
-firmware/         F10 workload (Rust, Hopter): configs and the hog/deep features
+firmware/         F10, F10m, and F446 workloads with Hopter
+  memory/f446/    F446 linker memory map
 host/ppe/         Python package
   schemas/        pydantic records (Site, Point, Outcome, RunRecord)
   scanner/        static panic-site scanner
@@ -178,16 +275,44 @@ host/ppe/         Python package
   inject/         GDB-RSP and QMP clients, replay injector
   oracle/         classifier and batch scorer
   campaign/       orchestrator, shards, spec
+  platforms/      target profiles, ISA adapters, and runtime contracts
 plugins/memtrace/ QEMU TCG plugin (C)
-validation/       gates V1 to V5 and V9
+scripts/          board runner, FACT checks, and research utilities
+toolchain/        project-local Rust, QEMU, and OpenOCD bootstraps
+validation/       executable gates and architecture fixtures
 specs/campaign/   campaign specs
 docs/             blueprint, proposal (rev 8), FACT ledger; archive/ holds rev 5
 adr/              architecture decision records
 pilot/            source-cited evidence behind the facts
 ```
 
-## Not done yet
+Key implementation entry points are the [F446 firmware](firmware/src/f446_smoke.rs), [hardware test runner](scripts/test_f446.py), [static scanner](host/ppe/scanner/scan.py), [QEMU replay injector](host/ppe/inject/qemu_replay.py), and [campaign runner](host/ppe/campaign/run.py).
 
-- `B2c` (the dirty-flag wrapper) and V6 (hardware) are out of scope for paper 1, as are the board target (`bsp-stm32f412`) and the hardware injector.
-- V5 has not been re-run on f10m, and H2 is not measurable from the E1 record.
-- `d_out`, `missed_deadlines`, `detected` and `t4` stay `None`: they need frames or object values the current evidence does not contain.
+## Engineering decisions
+
+- **Replay clock.** QEMU uses instruction counts and a guest-time horizon. The hardware path captures SWD checkpoints and UART outcomes. The two paths use different observation and timing domains. [Deterministic clock](adr/ADR-003-icount-deterministic-clock.md) · [Guest-time horizon](adr/ADR-005-guest-time-horizon.md)
+- **Debugging on silicon.** The SWD runner resets after programming to restore the peripheral clock state. This resolved a garbled serial capture on the first checkpoint run. At each direct S2 diversion it checks the stopped PC, snapshots RAM, then updates PC while preserving LR for Hopter's unwind. [Board bring-up report](docs/portability_foundation_report.md#b2c-checkpoint-injection-and-observation)
+- **Recovery evidence.** B0/B1r/B1c demonstrate that releasing a mutex during unwind can leave prior writes visible. The B2c fixture separates staged state from the committed value so recovery can discard an interrupted update. Its detector count and final committed value are verified independently.
+- **Reproducibility.** Cargo uses locked dependencies and the patched compiler. The current B0 ELF reproduced locally across independent build directories. Its historical reference hash still differs, and moving the source tree changes the ELF. [Build evidence](docs/portability_foundation_report.md)
+
+## Limitations and operating constraints
+
+- Run flash and fault-injection tests on a development board. Programming replaces the current firmware. SWD intentionally halts execution and the resulting timestamps are unsuitable for deadline or worst-case timing claims.
+- Scanner coverage follows known ELF symbol and instruction patterns. Indirect calls and some tail branches can escape discovery. Hardware evidence covers two selected S2 sites and bounded snapshots, rather than every site or a continuous memory-event stream.
+- V5 was exercised on F10, with separate F10m coverage in the record and seeded-bug gates. H2 remains unmeasurable in E1. Unsupported oracle fields stay `None` where the evidence does not decide them.
+
+## Roadmap
+
+| Work | Status | Remaining verification |
+|---|---|---|
+| F446 bring-up and B2c fixture | Verified | Repeat the 12-case suite when changing the board code or toolchain |
+| F10/F10m hardware campaign | Partial | Extend SWD replay to other panic classes and repeated hits, capture oracle memory events, then run V6 against QEMU |
+| STM32F412 and NXP, Renesas, TI targets | Planned | Select concrete boards and add firmware, debugger, and observation adapters before claiming support |
+| RV32 execution | Scanner fixture verified | Add a runtime and a target-specific injection backend |
+| Historical ELF identity | Open | Compare against the original artifact or build environment |
+
+## References and acknowledgements
+
+- The [Hopter project](https://github.com/hopter-project/hopter) provides the embedded runtime and patched compiler workflow. See the [pinned dependency](third_party/hopter) for upstream source and license information.
+- Hardware configuration follows the [NUCLEO-64 user manual](https://www.st.com/resource/en/user_manual/um1724-stm32-nucleo64-boards-mb1136-stmicroelectronics.pdf), [STM32F446RE datasheet](https://www.st.com/resource/en/datasheet/stm32f446re.pdf), and [RM0390 reference manual](https://www.st.com/resource/en/reference_manual/rm0390-stm32f446xx-advanced-armbased-32bit-mcus-stmicroelectronics.pdf).
+- The [FACT ledger](docs/facts.md), [research proposal](docs/proposal.md), [engineering blueprint](docs/blueprint.md), and [E1 protocol addendum](results/E1_protocol_addendum.md) document assumptions, methodology, and artifact provenance.

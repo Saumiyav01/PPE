@@ -37,10 +37,8 @@ from ppe.campaign.shards import (
 )
 from ppe.campaign.spec import Build, CampaignSpec, load_spec, resolve_builds
 from ppe.inject.campaign import PlannedPoint, plan_points, run_dir, to_record
-from ppe.inject.layout import MUTEX_OWNER_PTR, MUTEX_SYMBOL
-from ppe.inject.qemu_replay import golden_run, inject, trigger_for
-from ppe.oracle.score import score_record
-from ppe.qemu.memtrace import TraceRecord, read_trace, symbol_addrs
+from ppe.platforms.campaign import DEFAULT_PROFILE, campaign_backend
+from ppe.qemu.memtrace import TraceRecord, read_trace
 from ppe.scanner.scan import scan_elf
 from ppe.schemas.models import RunRecord, Site
 
@@ -57,6 +55,7 @@ class GoldenJob:
     work: Path  # <root>/work/<build_id[:12]>
     so: Path
     horizon_s: float
+    profile_id: str = DEFAULT_PROFILE
 
 
 @dataclass(frozen=True)
@@ -71,6 +70,7 @@ class Job:
     so: Path
     horizon_s: float
     tool_version: str
+    profile_id: str = DEFAULT_PROFILE
 
 
 @dataclass(frozen=True)
@@ -127,24 +127,25 @@ def golden_trace_path(work: Path) -> Path:
 
 
 def run_golden(job: GoldenJob) -> None:
-    golden_run(job.build.elf, job.so, job.pcs, job.work / "golden", job.horizon_s)
+    backend = campaign_backend(job.profile_id)
+    backend.golden(job.build.elf, job.so, job.pcs, job.work / "golden", job.horizon_s)
 
 
 def run_job(job: Job) -> Done:
     """Inject, score with the oracle, checkpoint the shard. Anything unexpected raises."""
     golden = _load_golden(job.golden)
-    owner_addr = symbol_addrs(job.build.elf)[MUTEX_SYMBOL] + MUTEX_OWNER_PTR  # FACT-OFF
-    point = PlannedPoint(trigger_for(job.site), job.k, job.n)
+    backend = campaign_backend(job.profile_id)
+    point = PlannedPoint(backend.trigger(job.site), job.k, job.n)
     where = run_dir(job.work, job.site.site_id, job.k)
     for _ in range(T0A_RERUNS + 1):
         if where.exists():
             shutil.rmtree(where)
-        raw = inject(job.build.elf, job.so, point.trigger, job.k, where, job.horizon_s)
+        raw = backend.inject(job.build.elf, job.so, point.trigger, job.k, where, job.horizon_s)
         record = to_record(raw, point, golden, job.build.config, job.build.env,
                            job.build.build_id, job.tool_version)
         if record.outcome.terminal != "T0a":
             break
-    scored = score_record(record, raw.trace, golden, raw.final, owner_addr)
+    scored = backend.runtime.score(job.build.elf, record, raw, golden)
     if missing := underived(scored):
         raise ValueError(f"{scored.run_id}: derivable oracle fields missing: {missing}")
     write_records(job.shard, [scored])
@@ -166,8 +167,9 @@ def _done_shard(job: Job) -> bool:
     return True
 
 
-def _select_sites(build: Build, spec: CampaignSpec, tool_version: str) -> list[Site]:
-    sites = sorted((s for s in scan_elf(build.elf, tool_version)
+def _select_sites(build: Build, spec: CampaignSpec, tool_version: str,
+                  profile_id: str = DEFAULT_PROFILE) -> list[Site]:
+    sites = sorted((s for s in scan_elf(build.elf, tool_version, profile_id)
                     if s.func in spec.funcs and s.cls in spec.classes), key=lambda s: s.site_id)
     if not sites:
         raise ValueError(f"{build.elf}: no {spec.classes} site in {spec.funcs}")
@@ -183,7 +185,8 @@ def _discard_partial(root: Path) -> None:
 
 
 def run_campaign(spec: CampaignSpec, spec_sha256: str, root: Path, so: Path, tool_version: str,
-                 workers: int) -> Summary:
+                 workers: int, profile_id: str = DEFAULT_PROFILE) -> Summary:
+    backend = campaign_backend(profile_id)
     builds = resolve_builds(spec)
     cores = physical_cores()
     if not 1 <= workers <= len(cores):
@@ -191,7 +194,7 @@ def run_campaign(spec: CampaignSpec, spec_sha256: str, root: Path, so: Path, too
     root.mkdir(parents=True, exist_ok=True)
     _discard_partial(root)
     ks = sorted(set(spec.ks))
-    sites = {b.build_id: _select_sites(b, spec, tool_version) for b in builds}
+    sites = {b.build_id: _select_sites(b, spec, tool_version, profile_id) for b in builds}
     work = {b.build_id: root / "work" / b.build_id[:12] for b in builds}
 
     ctx = multiprocessing.get_context("spawn")
@@ -204,15 +207,16 @@ def run_campaign(spec: CampaignSpec, spec_sha256: str, root: Path, so: Path, too
     counts: dict[str, tuple[int, int]] = {}  # build_id -> (runs, unreachable)
     with ctx.Pool(workers, _init_worker, (core_queue,)) as pool:
         pool.map(run_golden, [
-            GoldenJob(b, sorted({trigger_for(s).pc for s in sites[b.build_id]}), work[b.build_id],
-                      so, spec.horizon_s) for b in builds], chunksize=1)
+            GoldenJob(b, sorted({backend.trigger(s).pc for s in sites[b.build_id]}),
+                      work[b.build_id], so, spec.horizon_s, profile_id)
+            for b in builds], chunksize=1)
         for b in builds:
             golden = golden_trace_path(work[b.build_id])
-            planned = plan_points(read_trace(golden), sites[b.build_id], ks)
+            planned = plan_points(read_trace(golden), sites[b.build_id], ks, backend.trigger)
             counts[b.build_id] = (len(planned), len(sites[b.build_id]) * len(ks) - len(planned))
             jobs += [Job(b, p.trigger.site, p.k, p.n, golden, work[b.build_id],
                          shard_path(root, b.build_id, p.trigger.site.site_id, p.k), so,
-                         spec.horizon_s, tool_version) for p in planned]
+                         spec.horizon_s, tool_version, profile_id) for p in planned]
         pending = [j for j in jobs if not _done_shard(j)]
         skipped = len(jobs) - len(pending)
         start = time.monotonic()
@@ -266,10 +270,11 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--plugin", type=Path, default=Path("plugins/memtrace/memtrace.so"))
     ap.add_argument("--workers", type=int, default=max(1, len(physical_cores()) - 1))
     ap.add_argument("--tool-version", default=None, help="default: git describe --dirty")
+    ap.add_argument("--profile", default=DEFAULT_PROFILE)
     args = ap.parse_args(argv)
     spec, sha = load_spec(args.spec)
     summary = run_campaign(spec, sha, args.root, args.plugin,
-                           args.tool_version or _git_describe(), args.workers)
+                           args.tool_version or _git_describe(), args.workers, args.profile)
     print(f"{summary.manifest.runs} runs ({summary.executed} executed, {summary.skipped} resumed) "
           f"-> {args.root / DATASET}", file=sys.stdout)
 

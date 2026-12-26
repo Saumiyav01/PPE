@@ -8,6 +8,8 @@ default = []
 # Target (exactly one; enforced in src/main.rs)
 qemu = ["hopter/qemu"]
 board = ["hopter/stm32f412"]
+f446-smoke = ["hopter/stm32f446"]
+f446-panic = ["f446-smoke"]
 # Experiment config (exactly one; enforced in build.rs)
 B0 = []
 B1r = []
@@ -24,6 +26,11 @@ equiv = []
 f10m = []
 # V8-lite seeded bug 1 (proposal 8.1): only in the separate `make v8-elfs` builds
 seeded-bug-1 = []
+
+[[bin]]
+name = "f446-smoke"
+path = "src/f446_smoke.rs"
+required-features = ["f446-smoke"]
 
 [[bin]]
 name = "calib"
