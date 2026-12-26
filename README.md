@@ -120,7 +120,7 @@ make f446-elfs && bash -o pipefail -c '
 '
 ```
 
-Capture the lines from the header through the final `B2c-ppe_before_commit-s2` result. A successful run prints 12 `pass=true` result lines. The runner prints the evidence directory containing per-case OpenOCD logs, ELF hashes, SWD snapshots, and raw UART output. Save your screenshot as `docs/evidence/f446-terminal.png` if you want to attach it to the README. The checked-in [terminal evidence excerpt](docs/evidence/f446-terminal.txt) gives reviewers a searchable alternative.
+Capture the lines from the header through the final `B2c-ppe_before_commit-s2` result. A successful run prints 12 `pass=true` result lines. The runner prints the evidence directory containing per-case OpenOCD logs, ELF hashes, SWD snapshots, and raw UART output. See the [hardware results](#hardware-case-results) for the captured screenshot and result table.
 
 ### B2c transaction checks
 
@@ -192,6 +192,10 @@ These are enforced by `scripts/facts_check.py` and the gates:
 ### Hardware case results
 
 All 12 cases passed in two runs with byte-identical paired UART logs. OpenOCD verified each programmed image. The B2c rows also checked that no dirty transaction remained. An em dash means the case does not use a dirty-state detector. [Captured terminal evidence](docs/evidence/f446-terminal.txt) · [Hardware run report](docs/portability_foundation_report.md#stm32f446re-hardware-validation)
+
+![Terminal capture of the NUCLEO-F446RE hardware validation showing all 12 cases passing](docs/evidence/f446-terminal.png)
+
+*A repeat run on the connected NUCLEO-F446RE, including both direct S2 injections and their B2c dirty-state outcomes.*
 
 | Verified case | Starts | Drops | Shared or committed value | Completions | Dirty detections |
 |---|---:|---:|---:|---:|---:|
